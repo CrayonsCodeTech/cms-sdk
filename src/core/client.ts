@@ -178,6 +178,53 @@ async function withTimeout<T>(run: () => Promise<T>, ms: number, url: string): P
   }
 }
 
+// Combine header sets (plain object, Headers or [name, value] pairs); later
+// sets win per header name. Spreading `headers` objects instead would replace
+// the whole set, dropping the client's defaultOptions headers (a User-Agent
+// some sites need past bot protection) whenever a method or caller sets one.
+function mergeHeaders(...sources: (HeadersInit | undefined)[]): Headers {
+  const merged = new Headers();
+  for (const source of sources) {
+    if (!source) continue;
+    new Headers(source).forEach((value, name) => merged.set(name, value));
+  }
+  return merged;
+}
+
+// A caller's own abort (or AbortSignal.timeout) is not a network failure:
+// rethrow it as is, without retrying on the already-aborted signal.
+function isAbort(error: unknown): boolean {
+  return (
+    error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")
+  );
+}
+
+// Wrap a failure from fetch in a CmsError, keeping why it failed (DNS, TLS,
+// connection refused, ...) as `cause`.
+function networkError(message: string, url: string, cause: unknown): CmsError {
+  const error = new CmsError(message, undefined, url);
+  (error as Error & { cause?: unknown }).cause = redactCause(cause, url);
+  return error;
+}
+
+// Some runtimes put the request URL, query values included, in a fetch error's
+// message, and error trackers print `cause`. So the cause chain is rebuilt with
+// the URL redacted as in CmsError.url, keeping only each error's name, message
+// and code (ECONNREFUSED, ENOTFOUND, ...). Other fields, such as an invalid-URL
+// error's `input`, can hold the raw URL and are dropped.
+function redactCause(cause: unknown, url: string, depth = 0): unknown {
+  if (!(cause instanceof Error) || depth > 3) return undefined;
+  const safe = new Error(cause.message.split(url).join(redactUrl(url))) as Error & {
+    code?: unknown;
+    cause?: unknown;
+  };
+  safe.name = cause.name;
+  const { code, cause: inner } = cause as Error & { code?: unknown; cause?: unknown };
+  if (typeof code === "string" || typeof code === "number") safe.code = code;
+  if (inner !== undefined) safe.cause = redactCause(inner, url, depth + 1);
+  return safe;
+}
+
 /** Statuses worth a retry: the gateway or the worker was briefly unavailable. */
 const RETRY_STATUSES = [502, 503, 504];
 
@@ -228,6 +275,7 @@ export function createCmsClient(config: CmsClientConfig) {
       next?: { revalidate?: number; tags?: string[] };
     } = {
       ...rest,
+      headers: mergeHeaders(defaultOptions.headers, options.headers),
       next: {
         revalidate,
         ...(tags && { tags }),
@@ -268,7 +316,7 @@ export function createCmsClient(config: CmsClientConfig) {
         }
         return outcome.value;
       } catch (error) {
-        if (error instanceof CmsError) throw error;
+        if (error instanceof CmsError || isAbort(error)) throw error;
 
         if (attempt < retries) {
           await sleep(Math.pow(2, attempt) * 1000);
@@ -278,7 +326,7 @@ export function createCmsClient(config: CmsClientConfig) {
         const msg =
           error instanceof Error ? error.message : String(error);
         // Some runtimes put the request URL in the error text; redact it there too.
-        throw new CmsError(`Request failed: ${msg.split(url).join(redactUrl(url))}`, undefined, url);
+        throw networkError(`Request failed: ${msg.split(url).join(redactUrl(url))}`, url, error);
       }
     }
 
@@ -317,6 +365,7 @@ export function createCmsClient(config: CmsClientConfig) {
       next?: { revalidate?: number; tags?: string[] };
     } = {
       ...rest,
+      headers: mergeHeaders(defaultOptions.headers, options.headers),
       next: {
         revalidate,
         ...(tags && { tags }),
@@ -350,7 +399,7 @@ export function createCmsClient(config: CmsClientConfig) {
         }
         return outcome.value;
       } catch (error) {
-        if (error instanceof CmsError) throw error;
+        if (error instanceof CmsError || isAbort(error)) throw error;
 
         if (attempt < retries) {
           await sleep(Math.pow(2, attempt) * 1000);
@@ -360,7 +409,7 @@ export function createCmsClient(config: CmsClientConfig) {
         const msg =
           error instanceof Error ? error.message : String(error);
         // Some runtimes put the request URL in the error text; redact it there too.
-        throw new CmsError(`Request failed: ${msg.split(url).join(redactUrl(url))}`, undefined, url);
+        throw networkError(`Request failed: ${msg.split(url).join(redactUrl(url))}`, url, error);
       }
     }
 
@@ -1004,14 +1053,15 @@ export function createCmsClient(config: CmsClientConfig) {
           response = await fetch(url, {
             ...fetchOptions,
             method: "POST",
-            headers: { ...headers, ...(fetchOptions.headers as Record<string, string>) },
+            headers: mergeHeaders(defaultOptions.headers, headers, fetchOptions.headers),
             body,
           });
         } catch (error) {
-          throw new CmsError(
+          if (isAbort(error)) throw error;
+          throw networkError(
             error instanceof Error ? error.message : "Network request failed",
-            undefined,
             url,
+            error,
           );
         }
 
@@ -1102,18 +1152,14 @@ export function createCmsClient(config: CmsClientConfig) {
       return null;
     }
 
-    const headers = {
-      "Content-Type": "application/json",
-      ...(options?.headers ?? {}),
-    };
-
     // Answers 204 with no body: the log row is the site's traffic data.
+    // cmsFetch adds the defaultOptions headers under these.
     return cmsFetch<null>(
       `/api/public/cms/${siteId}/redirects/404-logs/`,
       {
-        method: "POST",
         ...options,
-        headers,
+        method: "POST",
+        headers: mergeHeaders({ "Content-Type": "application/json" }, options?.headers),
         body: JSON.stringify({
           source_path: sourcePath,
           referrer,
@@ -1392,14 +1438,15 @@ export function createCmsClient(config: CmsClientConfig) {
     options?: FetchOptions,
   ): Promise<Order> {
     const { timeoutMs = DEFAULT_SUBMIT_TIMEOUT_MS, ...fetchOptions } = options ?? {};
+    // cmsFetch adds the defaultOptions headers under these.
     return cmsFetchItem<Order>(`/api/public/store/${siteId}/orders/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
       revalidate: CACHE.NO_CACHE,
       retries: 0,
       timeoutMs,
       ...fetchOptions,
+      method: "POST",
+      headers: mergeHeaders({ "Content-Type": "application/json" }, fetchOptions.headers),
+      body: JSON.stringify(payload),
     });
   }
 

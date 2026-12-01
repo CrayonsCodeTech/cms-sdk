@@ -35,12 +35,6 @@ pnpm add @crayonscodetech/cms-sdk
 bun add @crayonscodetech/cms-sdk
 ```
 
-Installing from the private GitHub repository also works if you have access, but it builds the package on install:
-
-```bash
-pnpm add git+ssh://git@github.com/CrayonsCodeTech/cms-sdk.git --allow-build=@crayonscodetech/cms-sdk
-```
-
 ## Quick Start: Creating a New Next.js App (Cloudflare)
 
 If you are starting a new project, we recommend using the Cloudflare Next.js starter which comes with **OpenNext** support out of the box.
@@ -2909,9 +2903,10 @@ export interface FetchOptions extends RequestInit {
 ```
 
 - **Timeouts**: each attempt (the request plus reading its body) fails after `timeoutMs` with a `CmsError` whose `timedOut` is `true`, so a hung CMS can't stall a render, middleware or `next build` until the platform kills it. The default is `DEFAULT_TIMEOUT_MS` (10 s) for reads and `DEFAULT_SUBMIT_TIMEOUT_MS` (30 s) for `submitContactForm`, which may upload files, and `placeOrder`, which checks stock for every line item. Set a client-wide default with `createCmsClient({ baseUrl, timeoutMs })`, override it per call with `{ timeoutMs }`, or pass `0` to turn it off. A timeout is **not** retried.
-  - The timeout does not cancel the request; the SDK stops waiting for it. It deliberately sends no `AbortSignal`, because Next.js skips its per-render request deduplication for any `fetch` with a signal. You can still pass your own `signal` in `options` to really abort, at the cost of that deduplication.
+  - The timeout does not cancel the request; the SDK stops waiting for it. It deliberately sends no `AbortSignal`, because Next.js skips its per-render request deduplication for any `fetch` with a signal. You can still pass your own `signal` in `options` to really abort, at the cost of that deduplication. Aborting rejects with the runtime's own `AbortError` (not a `CmsError`), right away and without a retry.
   - A submission or order that timed out may still have reached the CMS. Tell the visitor to check (for an order, their confirmation email) before sending again rather than resending automatically.
 
+- **Headers**: `defaultOptions.headers` (a `User-Agent`, say) go out with every request, writes included (`submitContactForm`, `placeOrder`, `reportRedirect404`). Headers you pass to a call are added on top; a header set in both uses the call's value.
 - **Caching**: most methods set their own `revalidate` and `tags`, and those take precedence over the client's `defaultOptions`. To change caching for a call, pass `options` to that call. `revalidate` and `tags` only have an effect in Next.js; other runtimes ignore them.
 - **Retries**: a failed attempt is retried once by default (`retries: 1`), after 1 s; with a higher `retries`, each further wait doubles (2 s, 4 s, …). Errors other than 502/503/504 (a 404, for example) are not retried. `placeOrder` sends with `retries: 0` unless you pass `retries`, and `submitContactForm` never retries, so the SDK never resends them itself. That alone does not prevent duplicates: a request that timed out may still have succeeded, and a visitor who resubmits it sends a second one. The generic `cms.fetch` retries whatever method you give it, so pass `retries: 0` for a `POST`.
 - **Errors**: see [Error Handling](#error-handling).
@@ -3295,7 +3290,7 @@ Every method **throws a `CmsError`** when a request fails. The SDK does not log 
 | `400` | Invalid request; per-field details in `error.errors` when the API sent them. | Show the message on forms (it is written by the CMS). |
 | `429` | Rate limited; `error.retryAfter` holds the seconds from `Retry-After`. | Back off, or show a "try again" message. |
 | `5xx` | Server failure (`502`/`503`/`504` are retried first). | Let it reach your error page. |
-| none | Network failure, after retries; or, with `error.timedOut` set, no answer within `timeoutMs` (not retried). | Let it reach your error page. |
+| none | Network failure, after retries (the underlying error, such as DNS or connection refused, is in `error.cause`); or, with `error.timedOut` set, no answer within `timeoutMs` (not retried). | Let it reach your error page. |
 
 Check the status where a case is a normal outcome, and rethrow everything else so a real outage reaches your error page instead of rendering an empty one. Next.js's `notFound()` throws, so the handler below never resolves for a 404:
 

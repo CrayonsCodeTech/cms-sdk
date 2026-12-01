@@ -33,7 +33,7 @@
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
-    "prepare": "pnpm build",
+    "prepublishOnly": "pnpm build",
     "lint": "eslint src/**/*.ts"
   },
   "devDependencies": {
