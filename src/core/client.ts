@@ -50,7 +50,8 @@ export interface FetchOptions extends RequestInit {
    * Milliseconds each attempt (request plus reading its body) may take before
    * it fails with a `CmsError` whose `timedOut` is true. A timeout is not
    * retried. `0` turns the timeout off. Defaults to the client's `timeoutMs`,
-   * or `DEFAULT_TIMEOUT_MS` (`DEFAULT_SUBMIT_TIMEOUT_MS` for `submitContactForm`).
+   * or `DEFAULT_TIMEOUT_MS` (`DEFAULT_SUBMIT_TIMEOUT_MS` for `submitContactForm`
+   * and `placeOrder`).
    */
   timeoutMs?: number;
 }
@@ -100,7 +101,10 @@ export class CmsError extends Error {
 /** Default per-attempt timeout for reads, in milliseconds. */
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
-/** Default timeout for `submitContactForm`, which may upload up to 3 MiB of attachments. */
+/**
+ * Default timeout for writes: `submitContactForm`, which may upload up to 3 MiB
+ * of attachments, and `placeOrder`, which checks stock for every line item.
+ */
 export const DEFAULT_SUBMIT_TIMEOUT_MS = 30_000;
 
 /** Most ids an id-list filter (`ids`, `album_id`, `category_id`, `brand_id`, collection `id`) accepts; more is a 400. */
@@ -1378,19 +1382,24 @@ export function createCmsClient(config: CmsClientConfig) {
    * Place an order (at most MAX_ORDER_ITEMS line items). On a store that hides
    * prices the returned order carries no amounts. A 400 carries per-field
    * details in `error.errors`.
+   *
+   * Waits up to DEFAULT_SUBMIT_TIMEOUT_MS by default. A timed-out order may
+   * still have been placed, so do not resend it automatically.
    */
   function placeOrder(
     siteId: string,
     payload: PlaceOrderPayload,
     options?: FetchOptions,
   ): Promise<Order> {
+    const { timeoutMs = DEFAULT_SUBMIT_TIMEOUT_MS, ...fetchOptions } = options ?? {};
     return cmsFetchItem<Order>(`/api/public/store/${siteId}/orders/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
       revalidate: CACHE.NO_CACHE,
       retries: 0,
-      ...options,
+      timeoutMs,
+      ...fetchOptions,
     });
   }
 

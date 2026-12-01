@@ -2908,12 +2908,12 @@ export interface FetchOptions extends RequestInit {
 }
 ```
 
-- **Timeouts**: each attempt (the request plus reading its body) fails after `timeoutMs` with a `CmsError` whose `timedOut` is `true`, so a hung CMS can't stall a render, middleware or `next build` until the platform kills it. The default is `DEFAULT_TIMEOUT_MS` (10 s) for reads and `DEFAULT_SUBMIT_TIMEOUT_MS` (30 s) for `submitContactForm`, which may upload files. Set a client-wide default with `createCmsClient({ baseUrl, timeoutMs })`, override it per call with `{ timeoutMs }`, or pass `0` to turn it off. A timeout is **not** retried.
+- **Timeouts**: each attempt (the request plus reading its body) fails after `timeoutMs` with a `CmsError` whose `timedOut` is `true`, so a hung CMS can't stall a render, middleware or `next build` until the platform kills it. The default is `DEFAULT_TIMEOUT_MS` (10 s) for reads and `DEFAULT_SUBMIT_TIMEOUT_MS` (30 s) for `submitContactForm`, which may upload files, and `placeOrder`, which checks stock for every line item. Set a client-wide default with `createCmsClient({ baseUrl, timeoutMs })`, override it per call with `{ timeoutMs }`, or pass `0` to turn it off. A timeout is **not** retried.
   - The timeout does not cancel the request; the SDK stops waiting for it. It deliberately sends no `AbortSignal`, because Next.js skips its per-render request deduplication for any `fetch` with a signal. You can still pass your own `signal` in `options` to really abort, at the cost of that deduplication.
-  - A submission that timed out may still have reached the CMS. Tell the visitor to check before sending again rather than resending automatically.
+  - A submission or order that timed out may still have reached the CMS. Tell the visitor to check (for an order, their confirmation email) before sending again rather than resending automatically.
 
 - **Caching**: most methods set their own `revalidate` and `tags`, and those take precedence over the client's `defaultOptions`. To change caching for a call, pass `options` to that call. `revalidate` and `tags` only have an effect in Next.js; other runtimes ignore them.
-- **Retries**: a failed attempt is retried once by default (`retries: 1`), after 1 s; with a higher `retries`, each further wait doubles (2 s, 4 s, …). Errors other than 502/503/504 (a 404, for example) are not retried. `placeOrder` sends with `retries: 0` unless you pass `retries`, and `submitContactForm` never retries, so a slow response can't create a duplicate order or message. The generic `cms.fetch` retries whatever method you give it, so pass `retries: 0` for a `POST`.
+- **Retries**: a failed attempt is retried once by default (`retries: 1`), after 1 s; with a higher `retries`, each further wait doubles (2 s, 4 s, …). Errors other than 502/503/504 (a 404, for example) are not retried. `placeOrder` sends with `retries: 0` unless you pass `retries`, and `submitContactForm` never retries, so the SDK never resends them itself. That alone does not prevent duplicates: a request that timed out may still have succeeded, and a visitor who resubmits it sends a second one. The generic `cms.fetch` retries whatever method you give it, so pass `retries: 0` for a `POST`.
 - **Errors**: see [Error Handling](#error-handling).
 
 ## API Reference
@@ -3038,6 +3038,7 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
   - At most 50 line items (`MAX_ORDER_ITEMS`). A `400` carries per-field details in `error.errors`.
   - When the store hides prices, the returned order has no `total_amount`, `discount`, `unit_price` or `total_price`.
   - `metadata` on the payload must be a **flat `Record<string, string>`** — the API validates it on a strict schema, so nested objects, numbers and arrays are rejected with a 400.
+  - Waits up to 30 s (`DEFAULT_SUBMIT_TIMEOUT_MS`) unless you pass `timeoutMs`. When `error.timedOut` is `true` the order may already exist: tell the visitor it may have gone through and to check their email before ordering again, instead of "please try again".
 
 ---
 
