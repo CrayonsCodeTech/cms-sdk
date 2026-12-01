@@ -2924,7 +2924,7 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 
 - `fetchHeader(siteId, options?)`: Fetches the site header navigation and CTAs.
 - `fetchFooter(siteId, options?)`: Fetches the site footer configuration.
-- `fetchSiteConfig(siteId, options?)`: Fetches site-wide settings (logo, name, etc.).
+- `fetchSiteConfig(siteId, options?)`: Fetches site-wide settings (logo, name, etc.), plus the site's `domain` (its origin, e.g. `https://example.com`) for canonical URLs, sitemaps and share links.
 
 ### Pages
 
@@ -2936,7 +2936,6 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 
 - `fetchBlogs(siteId, params?, options?)`: Returns paginated blogs. Params: `{ page, limit, search }`.
 - `fetchBlogBySlug(siteId, slug, options?)`: Returns a single blog post by slug.
-- `fetchBlogById(siteId, idOrSlug, options?)`: Backwards-compatible alias (internally resolves via slug route).
 - `fetchCategories(siteId, params?, options?)`: Returns paginated team categories. Params: `{ page, limit }`. Default limit: 20.
 - `fetchCategoryBySlug(siteId, slug, options?)`: Returns a single team category by slug, including its `extra.sections` and its published `members` (ordered). Throws a `CmsError` with status `404` if not found.
 - `fetchCategoryById(siteId, id, options?)`: Same as `fetchCategoryBySlug`, by id (the `team_category_id` a team section stores).

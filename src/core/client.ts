@@ -567,15 +567,6 @@ export function createCmsClient(config: CmsClientConfig) {
     });
   }
 
-  // Backwards-compatible alias. Backend route resolves by slug.
-  function fetchBlogById(
-    siteId: string,
-    idOrSlug: number | string,
-    options?: FetchOptions,
-  ): Promise<Blog> {
-    return fetchBlogBySlug(siteId, String(idOrSlug), options);
-  }
-
   // ============================================================================
   // Categories
   // ============================================================================
@@ -1534,7 +1525,6 @@ export function createCmsClient(config: CmsClientConfig) {
     // Blogs
     fetchBlogs,
     fetchBlogBySlug,
-    fetchBlogById,
     // Categories
     fetchCategories,
     fetchCategoryBySlug,
