@@ -347,7 +347,6 @@ export async function fetchListingPage(pageType: StaticPageType): Promise<Page> 
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!page) notFound(); // narrows the type only
   return page;
 }
 ```
@@ -830,8 +829,6 @@ export default async function AboutPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  // Only narrows the type: reads never resolve to null (see Error Handling).
-  if (!about) notFound();
 
   const aboutSection = page.sections.find((s) => s.type === "about");
 
@@ -941,7 +938,6 @@ export default async function ServiceDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!service) notFound(); // narrows the type only
 
   return (
     <article>
@@ -1044,7 +1040,6 @@ export default async function BlogDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!full) notFound(); // narrows the type only
 
   return (
     <article>
@@ -1127,7 +1122,6 @@ export default async function EventDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!event) notFound(); // narrows the type only
 
   return (
     <article>
@@ -1218,7 +1212,6 @@ export default async function AlbumDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!album) notFound(); // narrows the type only
 
   // 100 is the most one page holds; pass { page } to show larger albums in full.
   const { data: items } = await cms.fetchAlbumItems(SITE_ID, { album: slug, limit: 100 });
@@ -1292,7 +1285,6 @@ export default async function TeamCategoryPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!category) notFound(); // narrows the type only
 
   const members = category.members ?? [];
 
@@ -1388,7 +1380,6 @@ export default async function BrandGroupDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!group) notFound(); // narrows the type only
 
   return (
     <section>
@@ -1834,7 +1825,6 @@ export default async function ProductDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!product) notFound(); // narrows the type only
 
   return <ProductDetailClient product={product} />;
 }
@@ -1978,7 +1968,6 @@ export default async function CategoryProductsPage({
       if (error instanceof CmsError && error.status === 404) notFound();
       throw error;
     });
-  if (!category) notFound(); // narrows the type only
   const products = category.items.map((item) => item.product);
 
   return (
@@ -2057,7 +2046,6 @@ export default async function BrandProductsPage({
       if (error instanceof CmsError && error.status === 404) notFound();
       throw error;
     });
-  if (!brand) notFound(); // narrows the type only
   const products = brand.items.map((item) => item.product);
 
   return (
@@ -2135,7 +2123,6 @@ export default async function CollectionDetailPage({
       if (error instanceof CmsError && error.status === 404) notFound();
       throw error;
     });
-  if (!collection) notFound(); // narrows the type only
 
   // Works for both manual collections and smart collections
   const items = collection.items ?? [];
@@ -2926,7 +2913,7 @@ export interface FetchOptions extends RequestInit {
   - A submission that timed out may still have reached the CMS. Tell the visitor to check before sending again rather than resending automatically.
 
 - **Caching**: most methods set their own `revalidate` and `tags`, and those take precedence over the client's `defaultOptions`. To change caching for a call, pass `options` to that call. `revalidate` and `tags` only have an effect in Next.js; other runtimes ignore them.
-- **Retries**: a failed attempt is retried after 1 s, then 2 s. Errors other than 502/503/504 (a 404, for example) are not retried. `placeOrder` sends with `retries: 0` unless you pass `retries`, and `submitContactForm` never retries, so a slow response can't create a duplicate order or message. The generic `cms.fetch` retries whatever method you give it, so pass `retries: 0` for a `POST`.
+- **Retries**: a failed attempt is retried once by default (`retries: 1`), after 1 s; with a higher `retries`, each further wait doubles (2 s, 4 s, …). Errors other than 502/503/504 (a 404, for example) are not retried. `placeOrder` sends with `retries: 0` unless you pass `retries`, and `submitContactForm` never retries, so a slow response can't create a duplicate order or message. The generic `cms.fetch` retries whatever method you give it, so pass `retries: 0` for a `POST`.
 - **Errors**: see [Error Handling](#error-handling).
 
 ## API Reference
@@ -3291,7 +3278,7 @@ Each HTML field carries an `HTML (rich text): sanitize before rendering` doc com
 Every method **throws a `CmsError`** when a request fails. The SDK does not log anything; handling and logging errors is up to your app.
 
 - **Any non-2xx response throws**, a `404` for a missing item included. The SDK passes the API's status through unchanged as `error.status`, and the API's `message` as `error.message`.
-- **Reads never resolve to `null`.** The single-item methods are still typed `T | null`, a leftover from older SDK versions that returned `null` on failure. A read resolves to the item or throws. The only method that resolves to `null` is `reportRedirect404`, whose endpoint answers `204` with no body.
+- **Reads never resolve to `null`.** A single-item read resolves to the item or throws; its type (`Promise<T>`) says so. Older versions typed these methods `T | null`, a leftover from SDK versions that returned `null` on failure, so an `if (!item) notFound()` check after one never ran: catch the `404` instead, as below. The only method that resolves to `null` is `reportRedirect404`, whose endpoint answers `204` with no body.
 - **Paginated lists** resolve to a `PaginatedResponse` (`{ data, pagination }`), whose `data` may be empty. They never resolve to a bare array or `null`.
 - **Network errors throw** a `CmsError` with no `status`, after the retries described in [Request Options](#request-options-fetchoptions).
 
@@ -3316,7 +3303,6 @@ const blog = await cms.fetchBlogBySlug(SITE_ID, slug).catch((error) => {
   if (error instanceof CmsError && error.status === 404) notFound();
   throw error;
 });
-if (!blog) notFound(); // never runs; only narrows the leftover `| null` type
 ```
 
 Where a missing item is optional, resolve the 404 to `null` and render without it:

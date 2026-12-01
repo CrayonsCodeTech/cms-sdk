@@ -281,6 +281,21 @@ export function createCmsClient(config: CmsClientConfig) {
     throw new CmsError(`Request failed after ${retries + 1} attempts`, undefined, url);
   }
 
+  // A read that always answers with a body. cmsFetch resolves to null only on
+  // a 204, which none of these endpoints send: a missing item is a 404 (or a
+  // 403 for a switched-off feature), and that throws. So these never resolve
+  // to null, and a 204 here would be a server fault, reported as one.
+  async function cmsFetchItem<T>(
+    endpoint: string,
+    options: FetchOptions = {},
+  ): Promise<T> {
+    const value = await cmsFetch<T>(endpoint, options);
+    if (value === null) {
+      throw new CmsError("Empty response (204)", 204, `${baseUrl}${endpoint}`);
+    }
+    return value;
+  }
+
   async function cmsFetchPaginated<T>(
     endpoint: string,
     options: FetchOptions = {},
@@ -384,8 +399,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchHeader(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<Header | null> {
-    return cmsFetch<Header>(`/api/public/cms/${siteId}/header/`, {
+  ): Promise<Header> {
+    return cmsFetchItem<Header>(`/api/public/cms/${siteId}/header/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["header"],
       ...options,
@@ -395,8 +410,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchFooter(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<Footer | null> {
-    return cmsFetch<Footer>(`/api/public/cms/${siteId}/footer/`, {
+  ): Promise<Footer> {
+    return cmsFetchItem<Footer>(`/api/public/cms/${siteId}/footer/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["footer"],
       ...options,
@@ -406,8 +421,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchSiteConfig(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<SiteConfig | null> {
-    return cmsFetch<SiteConfig>(`/api/public/cms/${siteId}/site-config/`, {
+  ): Promise<SiteConfig> {
+    return cmsFetchItem<SiteConfig>(`/api/public/cms/${siteId}/site-config/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["site-config"],
       ...options,
@@ -439,13 +454,13 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     urlPath: string,
     options?: FetchOptions,
-  ): Promise<Page | null> {
+  ): Promise<Page> {
     const targetUrl =
       urlPath === "/" || urlPath === ""
         ? "/"
         : `/${urlPath.replace(/^\/|\/$/g, "")}`;
 
-    return cmsFetch<Page>(
+    return cmsFetchItem<Page>(
       `/api/public/cms/${siteId}/page/by-url/?url=${encodeURIComponent(targetUrl)}`,
       {
         revalidate: CACHE.SHORT,
@@ -465,8 +480,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     pageType: PageType,
     options?: FetchOptions,
-  ): Promise<Page | null> {
-    return cmsFetch<Page>(
+  ): Promise<Page> {
+    return cmsFetchItem<Page>(
       `/api/public/cms/${siteId}/page/by-type/${encodeURIComponent(pageType)}/`,
       {
         revalidate: CACHE.SHORT,
@@ -483,8 +498,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchAboutUs(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<AboutUsData | null> {
-    return cmsFetch<AboutUsData>(`/api/public/cms/${siteId}/about-us/`, {
+  ): Promise<AboutUsData> {
+    return cmsFetchItem<AboutUsData>(`/api/public/cms/${siteId}/about-us/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["about"],
       ...options,
@@ -515,8 +530,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Service | null> {
-    return cmsFetch<Service>(`/api/public/cms/${siteId}/services/${slug}`, {
+  ): Promise<Service> {
+    return cmsFetchItem<Service>(`/api/public/cms/${siteId}/services/${slug}`, {
       revalidate: CACHE.SHORT,
       tags: ["services", `service-${slug}`],
       ...options,
@@ -544,8 +559,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Blog | null> {
-    return cmsFetch<Blog>(`/api/public/cms/${siteId}/blog/${slug}`, {
+  ): Promise<Blog> {
+    return cmsFetchItem<Blog>(`/api/public/cms/${siteId}/blog/${slug}`, {
       revalidate: CACHE.SHORT,
       tags: ["blogs", `blog-${slug}`],
       ...options,
@@ -557,7 +572,7 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     idOrSlug: number | string,
     options?: FetchOptions,
-  ): Promise<Blog | null> {
+  ): Promise<Blog> {
     return fetchBlogBySlug(siteId, String(idOrSlug), options);
   }
 
@@ -585,8 +600,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Category | null> {
-    return cmsFetch<Category>(`/api/public/cms/${siteId}/categories/${slug}`, {
+  ): Promise<Category> {
+    return cmsFetchItem<Category>(`/api/public/cms/${siteId}/categories/${slug}`, {
       revalidate: CACHE.MEDIUM,
       tags: ["categories", "team", `category-${slug}`],
       ...options,
@@ -637,8 +652,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<TeamMember | null> {
-    return cmsFetch<TeamMember>(`/api/public/cms/${siteId}/team-members/${slug}`, {
+  ): Promise<TeamMember> {
+    return cmsFetchItem<TeamMember>(`/api/public/cms/${siteId}/team-members/${slug}`, {
       revalidate: CACHE.MEDIUM,
       tags: ["team", `team-member-${slug}`],
       ...options,
@@ -679,8 +694,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Album | null> {
-    return cmsFetch<Album>(`/api/public/cms/${siteId}/albums/${slug}`, {
+  ): Promise<Album> {
+    return cmsFetchItem<Album>(`/api/public/cms/${siteId}/albums/${slug}`, {
       revalidate: CACHE.SHORT,
       tags: ["albums", `album-${slug}`],
       ...options,
@@ -741,8 +756,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<BrandGroup | null> {
-    return cmsFetch<BrandGroup>(`/api/public/cms/${siteId}/brand-groups/${slug}`, {
+  ): Promise<BrandGroup> {
+    return cmsFetchItem<BrandGroup>(`/api/public/cms/${siteId}/brand-groups/${slug}`, {
       revalidate: CACHE.MEDIUM,
       tags: ["brand-groups", "brands", `brand-group-${slug}`],
       ...options,
@@ -813,8 +828,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Event | null> {
-    return cmsFetch<Event>(`/api/public/cms/${siteId}/events/${slug}`, {
+  ): Promise<Event> {
+    return cmsFetchItem<Event>(`/api/public/cms/${siteId}/events/${slug}`, {
       revalidate: CACHE.SHORT,
       tags: ["events", `event-${slug}`],
       ...options,
@@ -851,8 +866,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchContactConfig(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<PublicContactConfig | null> {
-    return cmsFetch<PublicContactConfig>(
+  ): Promise<PublicContactConfig> {
+    return cmsFetchItem<PublicContactConfig>(
       `/api/public/cms/${siteId}/contact-config/`,
       {
         revalidate: CACHE.SHORT,
@@ -1017,8 +1032,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     sourcePath: string,
     options?: FetchOptions,
-  ): Promise<ResolvedRedirect | null> {
-    return cmsFetch<ResolvedRedirect>(
+  ): Promise<ResolvedRedirect> {
+    return cmsFetchItem<ResolvedRedirect>(
       `/api/public/cms/${siteId}/redirects/resolve/?sourcePath=${encodeURIComponent(sourcePath)}`,
       {
         revalidate: CACHE.NO_CACHE,
@@ -1075,8 +1090,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchStoreSettings(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<StoreSettings | null> {
-    return cmsFetch<StoreSettings>(`/api/public/store/${siteId}/settings/`, {
+  ): Promise<StoreSettings> {
+    return cmsFetchItem<StoreSettings>(`/api/public/store/${siteId}/settings/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["store-settings"],
       ...options,
@@ -1122,9 +1137,9 @@ export function createCmsClient(config: CmsClientConfig) {
       availability?: "in_stock" | "out_of_stock";
     } = {},
     options?: FetchOptions,
-  ): Promise<ProductCategoryDetail | null> {
+  ): Promise<ProductCategoryDetail> {
     const query = buildQueryString(params);
-    return cmsFetch<ProductCategoryDetail>(
+    return cmsFetchItem<ProductCategoryDetail>(
       `/api/public/store/${siteId}/categories/${slug}/${query ? `?${query}` : ""}`,
       {
         revalidate: CACHE.SHORT,
@@ -1168,9 +1183,9 @@ export function createCmsClient(config: CmsClientConfig) {
       availability?: "in_stock" | "out_of_stock";
     } = {},
     options?: FetchOptions,
-  ): Promise<ProductBrandDetail | null> {
+  ): Promise<ProductBrandDetail> {
     const query = buildQueryString({ ...params, category_id: joinIds(params.category_id) });
-    return cmsFetch<ProductBrandDetail>(
+    return cmsFetchItem<ProductBrandDetail>(
       `/api/public/store/${siteId}/brands/${slug}/${query ? `?${query}` : ""}`,
       {
         revalidate: CACHE.SHORT,
@@ -1219,8 +1234,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Product | null> {
-    return cmsFetch<Product>(`/api/public/store/${siteId}/products/${slug}/`, {
+  ): Promise<Product> {
+    return cmsFetchItem<Product>(`/api/public/store/${siteId}/products/${slug}/`, {
       revalidate: CACHE.SHORT,
       tags: ["products", `product-${slug}`],
       ...options,
@@ -1280,9 +1295,9 @@ export function createCmsClient(config: CmsClientConfig) {
       availability?: "in_stock" | "out_of_stock";
     } = {},
     options?: FetchOptions,
-  ): Promise<CollectionDetail | null> {
+  ): Promise<CollectionDetail> {
     const query = buildQueryString({ ...params, category_id: joinIds(params.category_id) });
-    return cmsFetch<CollectionDetail>(
+    return cmsFetchItem<CollectionDetail>(
       `/api/public/store/${siteId}/collections/${slug}/${
         query ? `?${query}` : ""
       }`,
@@ -1306,9 +1321,9 @@ export function createCmsClient(config: CmsClientConfig) {
       availability?: "in_stock" | "out_of_stock";
     } = {},
     options?: FetchOptions,
-  ): Promise<CollectionDetail | null> {
+  ): Promise<CollectionDetail> {
     const query = buildQueryString({ ...params, category_id: joinIds(params.category_id) });
-    return cmsFetch<CollectionDetail>(
+    return cmsFetchItem<CollectionDetail>(
       `/api/public/store/${siteId}/collections/id/${id}/${
         query ? `?${query}` : ""
       }`,
@@ -1329,8 +1344,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     payload: PlaceOrderPayload,
     options?: FetchOptions,
-  ): Promise<Order | null> {
-    return cmsFetch<Order>(`/api/public/store/${siteId}/orders/`, {
+  ): Promise<Order> {
+    return cmsFetchItem<Order>(`/api/public/store/${siteId}/orders/`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
