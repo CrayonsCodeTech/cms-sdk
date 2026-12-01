@@ -608,6 +608,18 @@ export function createCmsClient(config: CmsClientConfig) {
     });
   }
 
+  function fetchCategoryById(
+    siteId: string,
+    id: string,
+    options?: FetchOptions,
+  ): Promise<Category> {
+    return cmsFetchItem<Category>(`/api/public/cms/${siteId}/categories/id/${id}`, {
+      revalidate: CACHE.MEDIUM,
+      tags: ["categories", "team", `category-${id}`],
+      ...options,
+    });
+  }
+
   // ============================================================================
   // Team Members
   // ============================================================================
@@ -702,6 +714,18 @@ export function createCmsClient(config: CmsClientConfig) {
     });
   }
 
+  function fetchAlbumById(
+    siteId: string,
+    id: string,
+    options?: FetchOptions,
+  ): Promise<Album> {
+    return cmsFetchItem<Album>(`/api/public/cms/${siteId}/albums/id/${id}`, {
+      revalidate: CACHE.SHORT,
+      tags: ["albums", `album-${id}`],
+      ...options,
+    });
+  }
+
   function fetchAlbumItems(
     siteId: string,
     params: {
@@ -760,6 +784,18 @@ export function createCmsClient(config: CmsClientConfig) {
     return cmsFetchItem<BrandGroup>(`/api/public/cms/${siteId}/brand-groups/${slug}`, {
       revalidate: CACHE.MEDIUM,
       tags: ["brand-groups", "brands", `brand-group-${slug}`],
+      ...options,
+    });
+  }
+
+  function fetchBrandGroupById(
+    siteId: string,
+    id: string,
+    options?: FetchOptions,
+  ): Promise<BrandGroup> {
+    return cmsFetchItem<BrandGroup>(`/api/public/cms/${siteId}/brand-groups/id/${id}`, {
+      revalidate: CACHE.MEDIUM,
+      tags: ["brand-groups", "brands", `brand-group-${id}`],
       ...options,
     });
   }
@@ -854,6 +890,18 @@ export function createCmsClient(config: CmsClientConfig) {
         ...options,
       },
     );
+  }
+
+  function fetchFaqGroupById(
+    siteId: string,
+    id: string,
+    options?: FetchOptions,
+  ): Promise<FaqGroup> {
+    return cmsFetchItem<FaqGroup>(`/api/public/cms/${siteId}/faq-groups/id/${id}`, {
+      revalidate: CACHE.MEDIUM,
+      tags: ["faq-groups", `faq-group-${id}`],
+      ...options,
+    });
   }
 
   /**
@@ -1490,6 +1538,7 @@ export function createCmsClient(config: CmsClientConfig) {
     // Categories
     fetchCategories,
     fetchCategoryBySlug,
+    fetchCategoryById,
     // Team Members
     fetchTeamMembers,
     fetchTeamMembersByCategory,
@@ -1497,10 +1546,12 @@ export function createCmsClient(config: CmsClientConfig) {
     // Albums
     fetchAlbums,
     fetchAlbumBySlug,
+    fetchAlbumById,
     fetchAlbumItems,
     // Brands
     fetchBrandGroups,
     fetchBrandGroupBySlug,
+    fetchBrandGroupById,
     fetchBrands,
     // Testimonials
     fetchTestimonials,
@@ -1509,6 +1560,7 @@ export function createCmsClient(config: CmsClientConfig) {
     fetchEventBySlug,
     // FAQ Groups
     fetchFaqGroups,
+    fetchFaqGroupById,
     fetchFaqs,
     // Redirects
     fetchRedirects,

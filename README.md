@@ -2939,6 +2939,7 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 - `fetchBlogById(siteId, idOrSlug, options?)`: Backwards-compatible alias (internally resolves via slug route).
 - `fetchCategories(siteId, params?, options?)`: Returns paginated team categories. Params: `{ page, limit }`. Default limit: 20.
 - `fetchCategoryBySlug(siteId, slug, options?)`: Returns a single team category by slug, including its `extra.sections` and its published `members` (ordered). Throws a `CmsError` with status `404` if not found.
+- `fetchCategoryById(siteId, id, options?)`: Same as `fetchCategoryBySlug`, by id (the `team_category_id` a team section stores).
 
 ### Other Entities
 
@@ -2952,6 +2953,7 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 - `fetchEventBySlug(siteId, slug, options?)`: Returns a single published event by slug. Throws a `CmsError` with status `404` if not found or unpublished.
 - `fetchAlbums(siteId, params?, options?)`: Returns paginated albums. Params: `{ page, limit, search, ids }`. `ids` (array or comma-separated) returns only those albums — use it for an `album-group` section's `album_ids` instead of fetching every album. At most 20 ids (`MAX_ID_LIST`), more is a `400`; an empty list matches no albums, so omit `ids` to get all of them.
 - `fetchAlbumBySlug(siteId, slug, options?)`: Returns a single published album by slug, including its `extra.sections` (not its photos; use `fetchAlbumItems` with `{ album: slug }`). Throws a `CmsError` with status `404` if not found or unpublished.
+- `fetchAlbumById(siteId, id, options?)`: Same as `fetchAlbumBySlug`, by id (the `album_id` a gallery section stores). Photos come from `fetchAlbumItems` with `{ album_id: id }`.
 - `fetchAlbumItems(siteId, params, options?)`: Returns paginated items for an album. Params: `{ album?, album_id?, page?, limit? }`. `album_id` takes one id or several (array or comma-separated, at most 20); an empty list matches nothing. Default limit: 10, max 100.
 
 ### Redirects
@@ -2964,8 +2966,10 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 
 - `fetchBrandGroups(siteId, params?, options?)`: Returns paginated published brand groups. Params: `{ page?, limit? }`. Default limit: 20.
 - `fetchBrandGroupBySlug(siteId, slug, options?)`: Returns a single published brand group by slug, including its `extra.sections` and its `brands` (ordered). Throws a `CmsError` with status `404` if not found or unpublished.
+- `fetchBrandGroupById(siteId, id, options?)`: Same as `fetchBrandGroupBySlug`, by id (the `brand_group_id` a clients section stores).
 - `fetchBrands(siteId, params, options?)`: Returns paginated brands, optionally filtered by group. Params: `{ group?, group_id?, page?, limit? }`. Default limit: 20.
 - `fetchFaqGroups(siteId, params?, options?)`: Returns paginated FAQ groups with their nested FAQs. Params: `{ page?, limit? }`. Default limit: 20.
+- `fetchFaqGroupById(siteId, id, options?)`: Returns a single FAQ group by id (the `group_id` an FAQ page section stores), with its published FAQs (ordered). Throws a `CmsError` with status `404` if not found.
 - `fetchFaqs(siteId, params?, options?)`: Returns paginated flat list of FAQs. Params: `{ group_id?, page?, limit? }`. Default limit: 20.
 
 ### Forms & Submissions
