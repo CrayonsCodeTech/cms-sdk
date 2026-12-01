@@ -303,8 +303,10 @@ export function createCmsClient(config: CmsClientConfig) {
               return { value: null };
             }
 
-            const result = await readJson(response, url);
-            return { value: (result.data ?? result) as T };
+            // Single-item endpoints answer with the record itself, never a
+            // { data } envelope (lists go through cmsFetchPaginated), so the
+            // body is returned as is: a record's own `data` field stays put.
+            return { value: (await readJson(response, url)) as T };
           },
           timeoutMs,
           url,
@@ -1069,8 +1071,8 @@ export function createCmsClient(config: CmsClientConfig) {
           throw await errorFromResponse(response, url);
         }
 
-        const result = await readJson(response, url);
-        return (result.data ?? result) as Contact;
+        // 201 with the created contact itself, not a { data } envelope.
+        return (await readJson(response, url)) as Contact;
       },
       timeoutMs,
       url,
