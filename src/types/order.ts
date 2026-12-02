@@ -66,8 +66,6 @@ export interface PlaceOrderPayload {
   }>; // at most MAX_ORDER_ITEMS (50)
   customer_phone?: string | null;
   notes?: string | null;
-  /** @deprecated Ignored — the API always stores no discount. */
-  discount?: number | null;
   /** Flat string map only — the API validates `Record<string, string>` on a
    *  strict schema, so nested objects, numbers and arrays are rejected (400). */
   metadata?: Record<string, string>;

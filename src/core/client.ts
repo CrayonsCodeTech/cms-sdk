@@ -231,6 +231,9 @@ const RETRY_STATUSES = [502, 503, 504];
 /** Returned from an attempt that should be retried after a backoff. */
 const RETRY = Symbol("retry");
 
+/** Hosts that may use plain http://: a CMS running on this machine. */
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
 // Checked once, when the client is created: a trailing slash would make every
 // request `//api/...`, which the backend does not route, and a missing value
 // would otherwise only fail later, on every request, as a bare "Invalid URL".
@@ -238,8 +241,9 @@ function normalizeBaseUrl(baseUrl: string | undefined): string {
   const trimmed = (baseUrl ?? "").trim().replace(/\/+$/, "");
   const fix = "Set it to the CMS API origin, e.g. https://api.cms.deployown.com (NEXT_PUBLIC_CMS_BASE_URL in the README).";
   let protocol: string;
+  let hostname: string;
   try {
-    protocol = new URL(trimmed).protocol;
+    ({ protocol, hostname } = new URL(trimmed));
   } catch {
     throw new Error(
       trimmed
@@ -249,6 +253,14 @@ function normalizeBaseUrl(baseUrl: string | undefined): string {
   }
   if (protocol !== "https:" && protocol !== "http:") {
     throw new Error(`createCmsClient: baseUrl "${trimmed}" must start with https:// or http://. ${fix}`);
+  }
+  // Over plain http:// the content can be read and altered on the way, and
+  // rich text from it is rendered as HTML, so http:// is only for a local CMS
+  // (SDK-21).
+  if (protocol === "http:" && !LOCAL_HOSTS.has(hostname)) {
+    throw new Error(
+      `createCmsClient: baseUrl "${trimmed}" must use https://. Plain http:// is only allowed for localhost and 127.0.0.1. ${fix}`,
+    );
   }
   return trimmed;
 }

@@ -3469,7 +3469,7 @@ remotePatterns: [{ protocol: "https", hostname: "api.cms.deployown.com" }];
 
 ### 7. Environmental Variables not working
 
-If `createCmsClient` throws "baseUrl is missing" or "is not a valid URL", your `NEXT_PUBLIC_CMS_BASE_URL` is missing or incorrectly formatted.
+If `createCmsClient` throws "baseUrl is missing" or "is not a valid URL", your `NEXT_PUBLIC_CMS_BASE_URL` is missing or incorrectly formatted. If it throws "must use https://", the URL starts with `http://` for a host other than `localhost` or `127.0.0.1`: plain http is only allowed for a CMS running on your own machine.
 
 **Solution**:
 
