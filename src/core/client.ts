@@ -579,7 +579,12 @@ export function createCmsClient(config: CmsClientConfig) {
 
   async function fetchServices(
     siteId: string,
-    params: { page?: number; limit?: number } = {},
+    params: {
+      page?: number;
+      limit?: number;
+      /** Defaults to `order`. A missing `published_at` sorts by `created_at`. */
+      ordering?: "order" | "-order" | "published_at" | "-published_at";
+    } = {},
     options?: FetchOptions,
   ): Promise<PaginatedResponse<Service>> {
     const query = buildQueryString(params);
@@ -611,7 +616,13 @@ export function createCmsClient(config: CmsClientConfig) {
 
   function fetchBlogs(
     siteId: string,
-    params: { page?: number; limit?: number; search?: string } = {},
+    params: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      /** Defaults to `-published_at`. A missing `published_at` sorts by `created_at`. */
+      ordering?: "order" | "-order" | "published_at" | "-published_at";
+    } = {},
     options?: FetchOptions,
   ): Promise<PaginatedResponse<Blog>> {
     const query = buildQueryString(params);
@@ -904,7 +915,13 @@ export function createCmsClient(config: CmsClientConfig) {
 
   function fetchEvents(
     siteId: string,
-    params: { page?: number; limit?: number; search?: string } = {},
+    params: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      /** Defaults to `order`. A missing `published_at` sorts by `created_at`. */
+      ordering?: "order" | "-order" | "published_at" | "-published_at";
+    } = {},
     options?: FetchOptions,
   ): Promise<PaginatedResponse<Event>> {
     const query = buildQueryString(params);
