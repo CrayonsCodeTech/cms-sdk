@@ -20,7 +20,8 @@ export interface TeamMember {
   socials: Social[] | null;
   is_published: boolean;
   order: number;
-  extra: Record<string, unknown> | null;
+  /** Only on single-member responses; the team-members list leaves it out. */
+  extra?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
 }
