@@ -50,7 +50,8 @@ export interface FetchOptions extends RequestInit {
    * Milliseconds each attempt (request plus reading its body) may take before
    * it fails with a `CmsError` whose `timedOut` is true. A timeout is not
    * retried. `0` turns the timeout off. Defaults to the client's `timeoutMs`,
-   * or `DEFAULT_TIMEOUT_MS` (`DEFAULT_SUBMIT_TIMEOUT_MS` for `submitContactForm`).
+   * or `DEFAULT_TIMEOUT_MS` (`DEFAULT_SUBMIT_TIMEOUT_MS` for `submitContactForm`
+   * and `placeOrder`).
    */
   timeoutMs?: number;
 }
@@ -100,7 +101,10 @@ export class CmsError extends Error {
 /** Default per-attempt timeout for reads, in milliseconds. */
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
-/** Default timeout for `submitContactForm`, which may upload up to 3 MiB of attachments. */
+/**
+ * Default timeout for writes: `submitContactForm`, which may upload up to 3 MiB
+ * of attachments, and `placeOrder`, which checks stock for every line item.
+ */
 export const DEFAULT_SUBMIT_TIMEOUT_MS = 30_000;
 
 /** Most ids an id-list filter (`ids`, `album_id`, `category_id`, `brand_id`, collection `id`) accepts; more is a 400. */
@@ -174,11 +178,61 @@ async function withTimeout<T>(run: () => Promise<T>, ms: number, url: string): P
   }
 }
 
+// Combine header sets (plain object, Headers or [name, value] pairs); later
+// sets win per header name. Spreading `headers` objects instead would replace
+// the whole set, dropping the client's defaultOptions headers (a User-Agent
+// some sites need past bot protection) whenever a method or caller sets one.
+function mergeHeaders(...sources: (HeadersInit | undefined)[]): Headers {
+  const merged = new Headers();
+  for (const source of sources) {
+    if (!source) continue;
+    new Headers(source).forEach((value, name) => merged.set(name, value));
+  }
+  return merged;
+}
+
+// A caller's own abort (or AbortSignal.timeout) is not a network failure:
+// rethrow it as is, without retrying on the already-aborted signal.
+function isAbort(error: unknown): boolean {
+  return (
+    error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError")
+  );
+}
+
+// Wrap a failure from fetch in a CmsError, keeping why it failed (DNS, TLS,
+// connection refused, ...) as `cause`.
+function networkError(message: string, url: string, cause: unknown): CmsError {
+  const error = new CmsError(message, undefined, url);
+  (error as Error & { cause?: unknown }).cause = redactCause(cause, url);
+  return error;
+}
+
+// Some runtimes put the request URL, query values included, in a fetch error's
+// message, and error trackers print `cause`. So the cause chain is rebuilt with
+// the URL redacted as in CmsError.url, keeping only each error's name, message
+// and code (ECONNREFUSED, ENOTFOUND, ...). Other fields, such as an invalid-URL
+// error's `input`, can hold the raw URL and are dropped.
+function redactCause(cause: unknown, url: string, depth = 0): unknown {
+  if (!(cause instanceof Error) || depth > 3) return undefined;
+  const safe = new Error(cause.message.split(url).join(redactUrl(url))) as Error & {
+    code?: unknown;
+    cause?: unknown;
+  };
+  safe.name = cause.name;
+  const { code, cause: inner } = cause as Error & { code?: unknown; cause?: unknown };
+  if (typeof code === "string" || typeof code === "number") safe.code = code;
+  if (inner !== undefined) safe.cause = redactCause(inner, url, depth + 1);
+  return safe;
+}
+
 /** Statuses worth a retry: the gateway or the worker was briefly unavailable. */
 const RETRY_STATUSES = [502, 503, 504];
 
 /** Returned from an attempt that should be retried after a backoff. */
 const RETRY = Symbol("retry");
+
+/** Hosts that may use plain http://: a CMS running on this machine. */
+const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 // Checked once, when the client is created: a trailing slash would make every
 // request `//api/...`, which the backend does not route, and a missing value
@@ -187,8 +241,9 @@ function normalizeBaseUrl(baseUrl: string | undefined): string {
   const trimmed = (baseUrl ?? "").trim().replace(/\/+$/, "");
   const fix = "Set it to the CMS API origin, e.g. https://api.cms.deployown.com (NEXT_PUBLIC_CMS_BASE_URL in the README).";
   let protocol: string;
+  let hostname: string;
   try {
-    protocol = new URL(trimmed).protocol;
+    ({ protocol, hostname } = new URL(trimmed));
   } catch {
     throw new Error(
       trimmed
@@ -198,6 +253,14 @@ function normalizeBaseUrl(baseUrl: string | undefined): string {
   }
   if (protocol !== "https:" && protocol !== "http:") {
     throw new Error(`createCmsClient: baseUrl "${trimmed}" must start with https:// or http://. ${fix}`);
+  }
+  // Over plain http:// the content can be read and altered on the way, and
+  // rich text from it is rendered as HTML, so http:// is only for a local CMS
+  // (SDK-21).
+  if (protocol === "http:" && !LOCAL_HOSTS.has(hostname)) {
+    throw new Error(
+      `createCmsClient: baseUrl "${trimmed}" must use https://. Plain http:// is only allowed for localhost and 127.0.0.1. ${fix}`,
+    );
   }
   return trimmed;
 }
@@ -224,6 +287,7 @@ export function createCmsClient(config: CmsClientConfig) {
       next?: { revalidate?: number; tags?: string[] };
     } = {
       ...rest,
+      headers: mergeHeaders(defaultOptions.headers, options.headers),
       next: {
         revalidate,
         ...(tags && { tags }),
@@ -251,8 +315,10 @@ export function createCmsClient(config: CmsClientConfig) {
               return { value: null };
             }
 
-            const result = await readJson(response, url);
-            return { value: (result.data ?? result) as T };
+            // Single-item endpoints answer with the record itself, never a
+            // { data } envelope (lists go through cmsFetchPaginated), so the
+            // body is returned as is: a record's own `data` field stays put.
+            return { value: (await readJson(response, url)) as T };
           },
           timeoutMs,
           url,
@@ -264,7 +330,7 @@ export function createCmsClient(config: CmsClientConfig) {
         }
         return outcome.value;
       } catch (error) {
-        if (error instanceof CmsError) throw error;
+        if (error instanceof CmsError || isAbort(error)) throw error;
 
         if (attempt < retries) {
           await sleep(Math.pow(2, attempt) * 1000);
@@ -274,11 +340,26 @@ export function createCmsClient(config: CmsClientConfig) {
         const msg =
           error instanceof Error ? error.message : String(error);
         // Some runtimes put the request URL in the error text; redact it there too.
-        throw new CmsError(`Request failed: ${msg.split(url).join(redactUrl(url))}`, undefined, url);
+        throw networkError(`Request failed: ${msg.split(url).join(redactUrl(url))}`, url, error);
       }
     }
 
     throw new CmsError(`Request failed after ${retries + 1} attempts`, undefined, url);
+  }
+
+  // A read that always answers with a body. cmsFetch resolves to null only on
+  // a 204, which none of these endpoints send: a missing item is a 404 (or a
+  // 403 for a switched-off feature), and that throws. So these never resolve
+  // to null, and a 204 here would be a server fault, reported as one.
+  async function cmsFetchItem<T>(
+    endpoint: string,
+    options: FetchOptions = {},
+  ): Promise<T> {
+    const value = await cmsFetch<T>(endpoint, options);
+    if (value === null) {
+      throw new CmsError("Empty response (204)", 204, `${baseUrl}${endpoint}`);
+    }
+    return value;
   }
 
   async function cmsFetchPaginated<T>(
@@ -298,6 +379,7 @@ export function createCmsClient(config: CmsClientConfig) {
       next?: { revalidate?: number; tags?: string[] };
     } = {
       ...rest,
+      headers: mergeHeaders(defaultOptions.headers, options.headers),
       next: {
         revalidate,
         ...(tags && { tags }),
@@ -331,7 +413,7 @@ export function createCmsClient(config: CmsClientConfig) {
         }
         return outcome.value;
       } catch (error) {
-        if (error instanceof CmsError) throw error;
+        if (error instanceof CmsError || isAbort(error)) throw error;
 
         if (attempt < retries) {
           await sleep(Math.pow(2, attempt) * 1000);
@@ -341,7 +423,7 @@ export function createCmsClient(config: CmsClientConfig) {
         const msg =
           error instanceof Error ? error.message : String(error);
         // Some runtimes put the request URL in the error text; redact it there too.
-        throw new CmsError(`Request failed: ${msg.split(url).join(redactUrl(url))}`, undefined, url);
+        throw networkError(`Request failed: ${msg.split(url).join(redactUrl(url))}`, url, error);
       }
     }
 
@@ -384,8 +466,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchHeader(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<Header | null> {
-    return cmsFetch<Header>(`/api/public/cms/${siteId}/header/`, {
+  ): Promise<Header> {
+    return cmsFetchItem<Header>(`/api/public/cms/${siteId}/header/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["header"],
       ...options,
@@ -395,8 +477,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchFooter(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<Footer | null> {
-    return cmsFetch<Footer>(`/api/public/cms/${siteId}/footer/`, {
+  ): Promise<Footer> {
+    return cmsFetchItem<Footer>(`/api/public/cms/${siteId}/footer/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["footer"],
       ...options,
@@ -406,8 +488,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchSiteConfig(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<SiteConfig | null> {
-    return cmsFetch<SiteConfig>(`/api/public/cms/${siteId}/site-config/`, {
+  ): Promise<SiteConfig> {
+    return cmsFetchItem<SiteConfig>(`/api/public/cms/${siteId}/site-config/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["site-config"],
       ...options,
@@ -439,13 +521,13 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     urlPath: string,
     options?: FetchOptions,
-  ): Promise<Page | null> {
+  ): Promise<Page> {
     const targetUrl =
       urlPath === "/" || urlPath === ""
         ? "/"
         : `/${urlPath.replace(/^\/|\/$/g, "")}`;
 
-    return cmsFetch<Page>(
+    return cmsFetchItem<Page>(
       `/api/public/cms/${siteId}/page/by-url/?url=${encodeURIComponent(targetUrl)}`,
       {
         revalidate: CACHE.SHORT,
@@ -465,8 +547,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     pageType: PageType,
     options?: FetchOptions,
-  ): Promise<Page | null> {
-    return cmsFetch<Page>(
+  ): Promise<Page> {
+    return cmsFetchItem<Page>(
       `/api/public/cms/${siteId}/page/by-type/${encodeURIComponent(pageType)}/`,
       {
         revalidate: CACHE.SHORT,
@@ -483,8 +565,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchAboutUs(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<AboutUsData | null> {
-    return cmsFetch<AboutUsData>(`/api/public/cms/${siteId}/about-us/`, {
+  ): Promise<AboutUsData> {
+    return cmsFetchItem<AboutUsData>(`/api/public/cms/${siteId}/about-us/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["about"],
       ...options,
@@ -497,7 +579,12 @@ export function createCmsClient(config: CmsClientConfig) {
 
   async function fetchServices(
     siteId: string,
-    params: { page?: number; limit?: number } = {},
+    params: {
+      page?: number;
+      limit?: number;
+      /** Defaults to `order`. A missing `published_at` sorts by `created_at`. */
+      ordering?: "order" | "-order" | "published_at" | "-published_at";
+    } = {},
     options?: FetchOptions,
   ): Promise<PaginatedResponse<Service>> {
     const query = buildQueryString(params);
@@ -515,8 +602,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Service | null> {
-    return cmsFetch<Service>(`/api/public/cms/${siteId}/services/${slug}`, {
+  ): Promise<Service> {
+    return cmsFetchItem<Service>(`/api/public/cms/${siteId}/services/${slug}`, {
       revalidate: CACHE.SHORT,
       tags: ["services", `service-${slug}`],
       ...options,
@@ -529,7 +616,13 @@ export function createCmsClient(config: CmsClientConfig) {
 
   function fetchBlogs(
     siteId: string,
-    params: { page?: number; limit?: number; search?: string } = {},
+    params: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      /** Defaults to `-published_at`. A missing `published_at` sorts by `created_at`. */
+      ordering?: "order" | "-order" | "published_at" | "-published_at";
+    } = {},
     options?: FetchOptions,
   ): Promise<PaginatedResponse<Blog>> {
     const query = buildQueryString(params);
@@ -544,21 +637,12 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Blog | null> {
-    return cmsFetch<Blog>(`/api/public/cms/${siteId}/blog/${slug}`, {
+  ): Promise<Blog> {
+    return cmsFetchItem<Blog>(`/api/public/cms/${siteId}/blog/${slug}`, {
       revalidate: CACHE.SHORT,
       tags: ["blogs", `blog-${slug}`],
       ...options,
     });
-  }
-
-  // Backwards-compatible alias. Backend route resolves by slug.
-  function fetchBlogById(
-    siteId: string,
-    idOrSlug: number | string,
-    options?: FetchOptions,
-  ): Promise<Blog | null> {
-    return fetchBlogBySlug(siteId, String(idOrSlug), options);
   }
 
   // ============================================================================
@@ -585,10 +669,22 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Category | null> {
-    return cmsFetch<Category>(`/api/public/cms/${siteId}/categories/${slug}`, {
+  ): Promise<Category> {
+    return cmsFetchItem<Category>(`/api/public/cms/${siteId}/categories/${slug}`, {
       revalidate: CACHE.MEDIUM,
       tags: ["categories", "team", `category-${slug}`],
+      ...options,
+    });
+  }
+
+  function fetchCategoryById(
+    siteId: string,
+    id: string,
+    options?: FetchOptions,
+  ): Promise<Category> {
+    return cmsFetchItem<Category>(`/api/public/cms/${siteId}/categories/id/${id}`, {
+      revalidate: CACHE.MEDIUM,
+      tags: ["categories", "team", `category-${id}`],
       ...options,
     });
   }
@@ -637,8 +733,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<TeamMember | null> {
-    return cmsFetch<TeamMember>(`/api/public/cms/${siteId}/team-members/${slug}`, {
+  ): Promise<TeamMember> {
+    return cmsFetchItem<TeamMember>(`/api/public/cms/${siteId}/team-members/${slug}`, {
       revalidate: CACHE.MEDIUM,
       tags: ["team", `team-member-${slug}`],
       ...options,
@@ -679,10 +775,22 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Album | null> {
-    return cmsFetch<Album>(`/api/public/cms/${siteId}/albums/${slug}`, {
+  ): Promise<Album> {
+    return cmsFetchItem<Album>(`/api/public/cms/${siteId}/albums/${slug}`, {
       revalidate: CACHE.SHORT,
       tags: ["albums", `album-${slug}`],
+      ...options,
+    });
+  }
+
+  function fetchAlbumById(
+    siteId: string,
+    id: string,
+    options?: FetchOptions,
+  ): Promise<Album> {
+    return cmsFetchItem<Album>(`/api/public/cms/${siteId}/albums/id/${id}`, {
+      revalidate: CACHE.SHORT,
+      tags: ["albums", `album-${id}`],
       ...options,
     });
   }
@@ -741,10 +849,22 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<BrandGroup | null> {
-    return cmsFetch<BrandGroup>(`/api/public/cms/${siteId}/brand-groups/${slug}`, {
+  ): Promise<BrandGroup> {
+    return cmsFetchItem<BrandGroup>(`/api/public/cms/${siteId}/brand-groups/${slug}`, {
       revalidate: CACHE.MEDIUM,
       tags: ["brand-groups", "brands", `brand-group-${slug}`],
+      ...options,
+    });
+  }
+
+  function fetchBrandGroupById(
+    siteId: string,
+    id: string,
+    options?: FetchOptions,
+  ): Promise<BrandGroup> {
+    return cmsFetchItem<BrandGroup>(`/api/public/cms/${siteId}/brand-groups/id/${id}`, {
+      revalidate: CACHE.MEDIUM,
+      tags: ["brand-groups", "brands", `brand-group-${id}`],
       ...options,
     });
   }
@@ -795,7 +915,13 @@ export function createCmsClient(config: CmsClientConfig) {
 
   function fetchEvents(
     siteId: string,
-    params: { page?: number; limit?: number; search?: string } = {},
+    params: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      /** Defaults to `order`. A missing `published_at` sorts by `created_at`. */
+      ordering?: "order" | "-order" | "published_at" | "-published_at";
+    } = {},
     options?: FetchOptions,
   ): Promise<PaginatedResponse<Event>> {
     const query = buildQueryString(params);
@@ -813,8 +939,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Event | null> {
-    return cmsFetch<Event>(`/api/public/cms/${siteId}/events/${slug}`, {
+  ): Promise<Event> {
+    return cmsFetchItem<Event>(`/api/public/cms/${siteId}/events/${slug}`, {
       revalidate: CACHE.SHORT,
       tags: ["events", `event-${slug}`],
       ...options,
@@ -841,6 +967,18 @@ export function createCmsClient(config: CmsClientConfig) {
     );
   }
 
+  function fetchFaqGroupById(
+    siteId: string,
+    id: string,
+    options?: FetchOptions,
+  ): Promise<FaqGroup> {
+    return cmsFetchItem<FaqGroup>(`/api/public/cms/${siteId}/faq-groups/id/${id}`, {
+      revalidate: CACHE.MEDIUM,
+      tags: ["faq-groups", `faq-group-${id}`],
+      ...options,
+    });
+  }
+
   /**
    * Public Turnstile settings for the site's contact form.
    *
@@ -851,8 +989,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchContactConfig(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<PublicContactConfig | null> {
-    return cmsFetch<PublicContactConfig>(
+  ): Promise<PublicContactConfig> {
+    return cmsFetchItem<PublicContactConfig>(
       `/api/public/cms/${siteId}/contact-config/`,
       {
         revalidate: CACHE.SHORT,
@@ -946,14 +1084,15 @@ export function createCmsClient(config: CmsClientConfig) {
           response = await fetch(url, {
             ...fetchOptions,
             method: "POST",
-            headers: { ...headers, ...(fetchOptions.headers as Record<string, string>) },
+            headers: mergeHeaders(defaultOptions.headers, headers, fetchOptions.headers),
             body,
           });
         } catch (error) {
-          throw new CmsError(
+          if (isAbort(error)) throw error;
+          throw networkError(
             error instanceof Error ? error.message : "Network request failed",
-            undefined,
             url,
+            error,
           );
         }
 
@@ -961,8 +1100,8 @@ export function createCmsClient(config: CmsClientConfig) {
           throw await errorFromResponse(response, url);
         }
 
-        const result = await readJson(response, url);
-        return (result.data ?? result) as Contact;
+        // 201 with the created contact itself, not a { data } envelope.
+        return (await readJson(response, url)) as Contact;
       },
       timeoutMs,
       url,
@@ -1017,8 +1156,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     sourcePath: string,
     options?: FetchOptions,
-  ): Promise<ResolvedRedirect | null> {
-    return cmsFetch<ResolvedRedirect>(
+  ): Promise<ResolvedRedirect> {
+    return cmsFetchItem<ResolvedRedirect>(
       `/api/public/cms/${siteId}/redirects/resolve/?sourcePath=${encodeURIComponent(sourcePath)}`,
       {
         revalidate: CACHE.NO_CACHE,
@@ -1044,18 +1183,14 @@ export function createCmsClient(config: CmsClientConfig) {
       return null;
     }
 
-    const headers = {
-      "Content-Type": "application/json",
-      ...(options?.headers ?? {}),
-    };
-
     // Answers 204 with no body: the log row is the site's traffic data.
+    // cmsFetch adds the defaultOptions headers under these.
     return cmsFetch<null>(
       `/api/public/cms/${siteId}/redirects/404-logs/`,
       {
-        method: "POST",
         ...options,
-        headers,
+        method: "POST",
+        headers: mergeHeaders({ "Content-Type": "application/json" }, options?.headers),
         body: JSON.stringify({
           source_path: sourcePath,
           referrer,
@@ -1075,8 +1210,8 @@ export function createCmsClient(config: CmsClientConfig) {
   function fetchStoreSettings(
     siteId: string,
     options?: FetchOptions,
-  ): Promise<StoreSettings | null> {
-    return cmsFetch<StoreSettings>(`/api/public/store/${siteId}/settings/`, {
+  ): Promise<StoreSettings> {
+    return cmsFetchItem<StoreSettings>(`/api/public/store/${siteId}/settings/`, {
       revalidate: CACHE.MEDIUM,
       tags: ["store-settings"],
       ...options,
@@ -1122,9 +1257,9 @@ export function createCmsClient(config: CmsClientConfig) {
       availability?: "in_stock" | "out_of_stock";
     } = {},
     options?: FetchOptions,
-  ): Promise<ProductCategoryDetail | null> {
+  ): Promise<ProductCategoryDetail> {
     const query = buildQueryString(params);
-    return cmsFetch<ProductCategoryDetail>(
+    return cmsFetchItem<ProductCategoryDetail>(
       `/api/public/store/${siteId}/categories/${slug}/${query ? `?${query}` : ""}`,
       {
         revalidate: CACHE.SHORT,
@@ -1168,9 +1303,9 @@ export function createCmsClient(config: CmsClientConfig) {
       availability?: "in_stock" | "out_of_stock";
     } = {},
     options?: FetchOptions,
-  ): Promise<ProductBrandDetail | null> {
+  ): Promise<ProductBrandDetail> {
     const query = buildQueryString({ ...params, category_id: joinIds(params.category_id) });
-    return cmsFetch<ProductBrandDetail>(
+    return cmsFetchItem<ProductBrandDetail>(
       `/api/public/store/${siteId}/brands/${slug}/${query ? `?${query}` : ""}`,
       {
         revalidate: CACHE.SHORT,
@@ -1219,8 +1354,8 @@ export function createCmsClient(config: CmsClientConfig) {
     siteId: string,
     slug: string,
     options?: FetchOptions,
-  ): Promise<Product | null> {
-    return cmsFetch<Product>(`/api/public/store/${siteId}/products/${slug}/`, {
+  ): Promise<Product> {
+    return cmsFetchItem<Product>(`/api/public/store/${siteId}/products/${slug}/`, {
       revalidate: CACHE.SHORT,
       tags: ["products", `product-${slug}`],
       ...options,
@@ -1280,9 +1415,9 @@ export function createCmsClient(config: CmsClientConfig) {
       availability?: "in_stock" | "out_of_stock";
     } = {},
     options?: FetchOptions,
-  ): Promise<CollectionDetail | null> {
+  ): Promise<CollectionDetail> {
     const query = buildQueryString({ ...params, category_id: joinIds(params.category_id) });
-    return cmsFetch<CollectionDetail>(
+    return cmsFetchItem<CollectionDetail>(
       `/api/public/store/${siteId}/collections/${slug}/${
         query ? `?${query}` : ""
       }`,
@@ -1306,9 +1441,9 @@ export function createCmsClient(config: CmsClientConfig) {
       availability?: "in_stock" | "out_of_stock";
     } = {},
     options?: FetchOptions,
-  ): Promise<CollectionDetail | null> {
+  ): Promise<CollectionDetail> {
     const query = buildQueryString({ ...params, category_id: joinIds(params.category_id) });
-    return cmsFetch<CollectionDetail>(
+    return cmsFetchItem<CollectionDetail>(
       `/api/public/store/${siteId}/collections/id/${id}/${
         query ? `?${query}` : ""
       }`,
@@ -1324,19 +1459,25 @@ export function createCmsClient(config: CmsClientConfig) {
    * Place an order (at most MAX_ORDER_ITEMS line items). On a store that hides
    * prices the returned order carries no amounts. A 400 carries per-field
    * details in `error.errors`.
+   *
+   * Waits up to DEFAULT_SUBMIT_TIMEOUT_MS by default. A timed-out order may
+   * still have been placed, so do not resend it automatically.
    */
   function placeOrder(
     siteId: string,
     payload: PlaceOrderPayload,
     options?: FetchOptions,
-  ): Promise<Order | null> {
-    return cmsFetch<Order>(`/api/public/store/${siteId}/orders/`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+  ): Promise<Order> {
+    const { timeoutMs = DEFAULT_SUBMIT_TIMEOUT_MS, ...fetchOptions } = options ?? {};
+    // cmsFetch adds the defaultOptions headers under these.
+    return cmsFetchItem<Order>(`/api/public/store/${siteId}/orders/`, {
       revalidate: CACHE.NO_CACHE,
       retries: 0,
-      ...options,
+      timeoutMs,
+      ...fetchOptions,
+      method: "POST",
+      headers: mergeHeaders({ "Content-Type": "application/json" }, fetchOptions.headers),
+      body: JSON.stringify(payload),
     });
   }
 
@@ -1471,10 +1612,10 @@ export function createCmsClient(config: CmsClientConfig) {
     // Blogs
     fetchBlogs,
     fetchBlogBySlug,
-    fetchBlogById,
     // Categories
     fetchCategories,
     fetchCategoryBySlug,
+    fetchCategoryById,
     // Team Members
     fetchTeamMembers,
     fetchTeamMembersByCategory,
@@ -1482,10 +1623,12 @@ export function createCmsClient(config: CmsClientConfig) {
     // Albums
     fetchAlbums,
     fetchAlbumBySlug,
+    fetchAlbumById,
     fetchAlbumItems,
     // Brands
     fetchBrandGroups,
     fetchBrandGroupBySlug,
+    fetchBrandGroupById,
     fetchBrands,
     // Testimonials
     fetchTestimonials,
@@ -1494,6 +1637,7 @@ export function createCmsClient(config: CmsClientConfig) {
     fetchEventBySlug,
     // FAQ Groups
     fetchFaqGroups,
+    fetchFaqGroupById,
     fetchFaqs,
     // Redirects
     fetchRedirects,

@@ -35,12 +35,6 @@ pnpm add @crayonscodetech/cms-sdk
 bun add @crayonscodetech/cms-sdk
 ```
 
-Installing from the private GitHub repository also works if you have access, but it builds the package on install:
-
-```bash
-pnpm add git+ssh://git@github.com/CrayonsCodeTech/cms-sdk.git --allow-build=@crayonscodetech/cms-sdk
-```
-
 ## Quick Start: Creating a New Next.js App (Cloudflare)
 
 If you are starting a new project, we recommend using the Cloudflare Next.js starter which comes with **OpenNext** support out of the box.
@@ -347,7 +341,6 @@ export async function fetchListingPage(pageType: StaticPageType): Promise<Page> 
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!page) notFound(); // narrows the type only
   return page;
 }
 ```
@@ -830,8 +823,6 @@ export default async function AboutPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  // Only narrows the type: reads never resolve to null (see Error Handling).
-  if (!about) notFound();
 
   const aboutSection = page.sections.find((s) => s.type === "about");
 
@@ -941,7 +932,6 @@ export default async function ServiceDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!service) notFound(); // narrows the type only
 
   return (
     <article>
@@ -1044,7 +1034,6 @@ export default async function BlogDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!full) notFound(); // narrows the type only
 
   return (
     <article>
@@ -1127,7 +1116,6 @@ export default async function EventDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!event) notFound(); // narrows the type only
 
   return (
     <article>
@@ -1218,7 +1206,6 @@ export default async function AlbumDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!album) notFound(); // narrows the type only
 
   // 100 is the most one page holds; pass { page } to show larger albums in full.
   const { data: items } = await cms.fetchAlbumItems(SITE_ID, { album: slug, limit: 100 });
@@ -1292,7 +1279,6 @@ export default async function TeamCategoryPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!category) notFound(); // narrows the type only
 
   const members = category.members ?? [];
 
@@ -1388,7 +1374,6 @@ export default async function BrandGroupDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!group) notFound(); // narrows the type only
 
   return (
     <section>
@@ -1834,7 +1819,6 @@ export default async function ProductDetailPage({
     if (error instanceof CmsError && error.status === 404) notFound();
     throw error;
   });
-  if (!product) notFound(); // narrows the type only
 
   return <ProductDetailClient product={product} />;
 }
@@ -1978,7 +1962,6 @@ export default async function CategoryProductsPage({
       if (error instanceof CmsError && error.status === 404) notFound();
       throw error;
     });
-  if (!category) notFound(); // narrows the type only
   const products = category.items.map((item) => item.product);
 
   return (
@@ -2057,7 +2040,6 @@ export default async function BrandProductsPage({
       if (error instanceof CmsError && error.status === 404) notFound();
       throw error;
     });
-  if (!brand) notFound(); // narrows the type only
   const products = brand.items.map((item) => item.product);
 
   return (
@@ -2135,7 +2117,6 @@ export default async function CollectionDetailPage({
       if (error instanceof CmsError && error.status === 404) notFound();
       throw error;
     });
-  if (!collection) notFound(); // narrows the type only
 
   // Works for both manual collections and smart collections
   const items = collection.items ?? [];
@@ -2921,12 +2902,13 @@ export interface FetchOptions extends RequestInit {
 }
 ```
 
-- **Timeouts**: each attempt (the request plus reading its body) fails after `timeoutMs` with a `CmsError` whose `timedOut` is `true`, so a hung CMS can't stall a render, middleware or `next build` until the platform kills it. The default is `DEFAULT_TIMEOUT_MS` (10 s) for reads and `DEFAULT_SUBMIT_TIMEOUT_MS` (30 s) for `submitContactForm`, which may upload files. Set a client-wide default with `createCmsClient({ baseUrl, timeoutMs })`, override it per call with `{ timeoutMs }`, or pass `0` to turn it off. A timeout is **not** retried.
-  - The timeout does not cancel the request; the SDK stops waiting for it. It deliberately sends no `AbortSignal`, because Next.js skips its per-render request deduplication for any `fetch` with a signal. You can still pass your own `signal` in `options` to really abort, at the cost of that deduplication.
-  - A submission that timed out may still have reached the CMS. Tell the visitor to check before sending again rather than resending automatically.
+- **Timeouts**: each attempt (the request plus reading its body) fails after `timeoutMs` with a `CmsError` whose `timedOut` is `true`, so a hung CMS can't stall a render, middleware or `next build` until the platform kills it. The default is `DEFAULT_TIMEOUT_MS` (10 s) for reads and `DEFAULT_SUBMIT_TIMEOUT_MS` (30 s) for `submitContactForm`, which may upload files, and `placeOrder`, which checks stock for every line item. Set a client-wide default with `createCmsClient({ baseUrl, timeoutMs })`, override it per call with `{ timeoutMs }`, or pass `0` to turn it off. A timeout is **not** retried.
+  - The timeout does not cancel the request; the SDK stops waiting for it. It deliberately sends no `AbortSignal`, because Next.js skips its per-render request deduplication for any `fetch` with a signal. You can still pass your own `signal` in `options` to really abort, at the cost of that deduplication. Aborting rejects with the runtime's own `AbortError` (not a `CmsError`), right away and without a retry.
+  - A submission or order that timed out may still have reached the CMS. Tell the visitor to check (for an order, their confirmation email) before sending again rather than resending automatically.
 
+- **Headers**: `defaultOptions.headers` (a `User-Agent`, say) go out with every request, writes included (`submitContactForm`, `placeOrder`, `reportRedirect404`). Headers you pass to a call are added on top; a header set in both uses the call's value.
 - **Caching**: most methods set their own `revalidate` and `tags`, and those take precedence over the client's `defaultOptions`. To change caching for a call, pass `options` to that call. `revalidate` and `tags` only have an effect in Next.js; other runtimes ignore them.
-- **Retries**: a failed attempt is retried after 1 s, then 2 s. Errors other than 502/503/504 (a 404, for example) are not retried. `placeOrder` sends with `retries: 0` unless you pass `retries`, and `submitContactForm` never retries, so a slow response can't create a duplicate order or message. The generic `cms.fetch` retries whatever method you give it, so pass `retries: 0` for a `POST`.
+- **Retries**: a failed attempt is retried once by default (`retries: 1`), after 1 s; with a higher `retries`, each further wait doubles (2 s, 4 s, …). Errors other than 502/503/504 (a 404, for example) are not retried. `placeOrder` sends with `retries: 0` unless you pass `retries`, and `submitContactForm` never retries, so the SDK never resends them itself. That alone does not prevent duplicates: a request that timed out may still have succeeded, and a visitor who resubmits it sends a second one. The generic `cms.fetch` retries whatever method you give it, so pass `retries: 0` for a `POST`.
 - **Errors**: see [Error Handling](#error-handling).
 
 ## API Reference
@@ -2937,7 +2919,7 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 
 - `fetchHeader(siteId, options?)`: Fetches the site header navigation and CTAs.
 - `fetchFooter(siteId, options?)`: Fetches the site footer configuration.
-- `fetchSiteConfig(siteId, options?)`: Fetches site-wide settings (logo, name, etc.).
+- `fetchSiteConfig(siteId, options?)`: Fetches site-wide settings (logo, name, etc.), plus the site's `domain` (its origin, e.g. `https://example.com`) for canonical URLs, sitemaps and share links.
 
 ### Pages
 
@@ -2949,9 +2931,9 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 
 - `fetchBlogs(siteId, params?, options?)`: Returns paginated blogs. Params: `{ page, limit, search }`.
 - `fetchBlogBySlug(siteId, slug, options?)`: Returns a single blog post by slug.
-- `fetchBlogById(siteId, idOrSlug, options?)`: Backwards-compatible alias (internally resolves via slug route).
 - `fetchCategories(siteId, params?, options?)`: Returns paginated team categories. Params: `{ page, limit }`. Default limit: 20.
 - `fetchCategoryBySlug(siteId, slug, options?)`: Returns a single team category by slug, including its `extra.sections` and its published `members` (ordered). Throws a `CmsError` with status `404` if not found.
+- `fetchCategoryById(siteId, id, options?)`: Same as `fetchCategoryBySlug`, by id (the `team_category_id` a team section stores).
 
 ### Other Entities
 
@@ -2965,6 +2947,7 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 - `fetchEventBySlug(siteId, slug, options?)`: Returns a single published event by slug. Throws a `CmsError` with status `404` if not found or unpublished.
 - `fetchAlbums(siteId, params?, options?)`: Returns paginated albums. Params: `{ page, limit, search, ids }`. `ids` (array or comma-separated) returns only those albums — use it for an `album-group` section's `album_ids` instead of fetching every album. At most 20 ids (`MAX_ID_LIST`), more is a `400`; an empty list matches no albums, so omit `ids` to get all of them.
 - `fetchAlbumBySlug(siteId, slug, options?)`: Returns a single published album by slug, including its `extra.sections` (not its photos; use `fetchAlbumItems` with `{ album: slug }`). Throws a `CmsError` with status `404` if not found or unpublished.
+- `fetchAlbumById(siteId, id, options?)`: Same as `fetchAlbumBySlug`, by id (the `album_id` a gallery section stores). Photos come from `fetchAlbumItems` with `{ album_id: id }`.
 - `fetchAlbumItems(siteId, params, options?)`: Returns paginated items for an album. Params: `{ album?, album_id?, page?, limit? }`. `album_id` takes one id or several (array or comma-separated, at most 20); an empty list matches nothing. Default limit: 10, max 100.
 
 ### Redirects
@@ -2977,8 +2960,10 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 
 - `fetchBrandGroups(siteId, params?, options?)`: Returns paginated published brand groups. Params: `{ page?, limit? }`. Default limit: 20.
 - `fetchBrandGroupBySlug(siteId, slug, options?)`: Returns a single published brand group by slug, including its `extra.sections` and its `brands` (ordered). Throws a `CmsError` with status `404` if not found or unpublished.
+- `fetchBrandGroupById(siteId, id, options?)`: Same as `fetchBrandGroupBySlug`, by id (the `brand_group_id` a clients section stores).
 - `fetchBrands(siteId, params, options?)`: Returns paginated brands, optionally filtered by group. Params: `{ group?, group_id?, page?, limit? }`. Default limit: 20.
 - `fetchFaqGroups(siteId, params?, options?)`: Returns paginated FAQ groups with their nested FAQs. Params: `{ page?, limit? }`. Default limit: 20.
+- `fetchFaqGroupById(siteId, id, options?)`: Returns a single FAQ group by id (the `group_id` an FAQ page section stores), with its published FAQs (ordered). Throws a `CmsError` with status `404` if not found.
 - `fetchFaqs(siteId, params?, options?)`: Returns paginated flat list of FAQs. Params: `{ group_id?, page?, limit? }`. Default limit: 20.
 
 ### Forms & Submissions
@@ -3048,6 +3033,7 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
   - At most 50 line items (`MAX_ORDER_ITEMS`). A `400` carries per-field details in `error.errors`.
   - When the store hides prices, the returned order has no `total_amount`, `discount`, `unit_price` or `total_price`.
   - `metadata` on the payload must be a **flat `Record<string, string>`** — the API validates it on a strict schema, so nested objects, numbers and arrays are rejected with a 400.
+  - Waits up to 30 s (`DEFAULT_SUBMIT_TIMEOUT_MS`) unless you pass `timeoutMs`. When `error.timedOut` is `true` the order may already exist: tell the visitor it may have gone through and to check their email before ordering again, instead of "please try again".
 
 ---
 
@@ -3291,7 +3277,7 @@ Each HTML field carries an `HTML (rich text): sanitize before rendering` doc com
 Every method **throws a `CmsError`** when a request fails. The SDK does not log anything; handling and logging errors is up to your app.
 
 - **Any non-2xx response throws**, a `404` for a missing item included. The SDK passes the API's status through unchanged as `error.status`, and the API's `message` as `error.message`.
-- **Reads never resolve to `null`.** The single-item methods are still typed `T | null`, a leftover from older SDK versions that returned `null` on failure. A read resolves to the item or throws. The only method that resolves to `null` is `reportRedirect404`, whose endpoint answers `204` with no body.
+- **Reads never resolve to `null`.** A single-item read resolves to the item or throws; its type (`Promise<T>`) says so. Older versions typed these methods `T | null`, a leftover from SDK versions that returned `null` on failure, so an `if (!item) notFound()` check after one never ran: catch the `404` instead, as below. The only method that resolves to `null` is `reportRedirect404`, whose endpoint answers `204` with no body.
 - **Paginated lists** resolve to a `PaginatedResponse` (`{ data, pagination }`), whose `data` may be empty. They never resolve to a bare array or `null`.
 - **Network errors throw** a `CmsError` with no `status`, after the retries described in [Request Options](#request-options-fetchoptions).
 
@@ -3304,7 +3290,7 @@ Every method **throws a `CmsError`** when a request fails. The SDK does not log 
 | `400` | Invalid request; per-field details in `error.errors` when the API sent them. | Show the message on forms (it is written by the CMS). |
 | `429` | Rate limited; `error.retryAfter` holds the seconds from `Retry-After`. | Back off, or show a "try again" message. |
 | `5xx` | Server failure (`502`/`503`/`504` are retried first). | Let it reach your error page. |
-| none | Network failure, after retries; or, with `error.timedOut` set, no answer within `timeoutMs` (not retried). | Let it reach your error page. |
+| none | Network failure, after retries (the underlying error, such as DNS or connection refused, is in `error.cause`); or, with `error.timedOut` set, no answer within `timeoutMs` (not retried). | Let it reach your error page. |
 
 Check the status where a case is a normal outcome, and rethrow everything else so a real outage reaches your error page instead of rendering an empty one. Next.js's `notFound()` throws, so the handler below never resolves for a 404:
 
@@ -3316,7 +3302,6 @@ const blog = await cms.fetchBlogBySlug(SITE_ID, slug).catch((error) => {
   if (error instanceof CmsError && error.status === 404) notFound();
   throw error;
 });
-if (!blog) notFound(); // never runs; only narrows the leftover `| null` type
 ```
 
 Where a missing item is optional, resolve the 404 to `null` and render without it:
@@ -3484,7 +3469,7 @@ remotePatterns: [{ protocol: "https", hostname: "api.cms.deployown.com" }];
 
 ### 7. Environmental Variables not working
 
-If `createCmsClient` throws "baseUrl is missing" or "is not a valid URL", your `NEXT_PUBLIC_CMS_BASE_URL` is missing or incorrectly formatted.
+If `createCmsClient` throws "baseUrl is missing" or "is not a valid URL", your `NEXT_PUBLIC_CMS_BASE_URL` is missing or incorrectly formatted. If it throws "must use https://", the URL starts with `http://` for a host other than `localhost` or `127.0.0.1`: plain http is only allowed for a CMS running on your own machine.
 
 **Solution**:
 

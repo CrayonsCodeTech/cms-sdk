@@ -48,4 +48,10 @@ export interface SiteConfig {
   site_template: SiteTemplate;
   logo: Branding;
   contact: ContactConfig;
+  /**
+   * The site's domain, as its origin (e.g. "https://example.com"): use it for
+   * canonical URLs, sitemaps and share links. Comes from the site record,
+   * which only a superuser can change; it is not part of the editable config.
+   */
+  domain: string;
 }
