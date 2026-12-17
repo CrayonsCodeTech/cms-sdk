@@ -23,6 +23,8 @@ export interface HeroContent {
     image_url?: string;
     image_alt?: string;
   };
+  /** Extra images beside `image`, e.g. a cut-out person over a background. */
+  images?: { image_url: string; image_alt?: string }[];
 }
 
 export interface CustomContent {
