@@ -1353,7 +1353,7 @@ export default async function TeamMemberDetailPage({
 Two static routes:
 
 - `/clients-partners` (`app/clients-partners/page.tsx`): the page from `fetchPageByType(siteId, "clients-partners")`. Render its sections; a `clients` section lists a group's brands with `fetchBrands`. The code is the same as `app/team/page.tsx` above, with `fetchListingPage("clients-partners")`.
-- `/clients-partners/[slug]` (`app/clients-partners/[slug]/page.tsx`): a single call, `fetchBrandGroupBySlug`, returns the group with its `brands` (in order) and its `extra.sections`.
+- `/clients-partners/[slug]` (`app/clients-partners/[slug]/page.tsx`): a single call, `fetchBrandGroupBySlug`, returns the group with its published `brands` (in order) and its `extra.sections`.
 
 ```tsx
 // app/clients-partners/[slug]/page.tsx
@@ -2931,24 +2931,24 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 
 - `fetchBlogs(siteId, params?, options?)`: Returns paginated blogs. Params: `{ page, limit, search }`.
 - `fetchBlogBySlug(siteId, slug, options?)`: Returns a single blog post by slug.
-- `fetchCategories(siteId, params?, options?)`: Returns paginated team categories. Params: `{ page, limit }`. Default limit: 20.
-- `fetchCategoryBySlug(siteId, slug, options?)`: Returns a single team category by slug, including its `extra.sections` and its published `members` (ordered). Throws a `CmsError` with status `404` if not found.
+- `fetchCategories(siteId, params?, options?)`: Returns paginated published team categories. Params: `{ page, limit }`. Default limit: 20.
+- `fetchCategoryBySlug(siteId, slug, options?)`: Returns a single published team category by slug, including its `extra.sections` and its published `members` (ordered). Throws a `CmsError` with status `404` if not found or unpublished.
 - `fetchCategoryById(siteId, id, options?)`: Same as `fetchCategoryBySlug`, by id (the `team_category_id` a team section stores).
 
 ### Other Entities
 
 - `fetchServices(siteId, params?, options?)`: Returns paginated services. Params: `{ page, limit }`. Only published services are returned — the backend filters on `is_published`, and each item carries `is_published` plus a nullable `published_at`.
 - `fetchServiceBySlug(siteId, slug, options?)`: Returns a single published service by slug, including its `extra.sections`. Throws a `CmsError` with status `404` if not found or unpublished.
-- `fetchTeamMembers(siteId, params?, options?)`: Returns paginated team members. Params: `{ page, limit }`. Default limit: 20.
-- `fetchTeamMembersByCategory(siteId, params, options?)`: Returns paginated team members filtered by category. Params: `{ categoryId, page?, limit? }`. Default limit: 20. **Note:** `categoryId` is now inside the params object.
-- `fetchTeamMemberBySlug(siteId, slug, options?)`: Returns a single published team member by slug. Throws a `CmsError` with status `404` if not found or unpublished.
+- `fetchTeamMembers(siteId, params?, options?)`: Returns paginated published team members, leaving out members of an unpublished category. Params: `{ page, limit }`. Default limit: 20.
+- `fetchTeamMembersByCategory(siteId, params, options?)`: Returns paginated published team members filtered by category; empty when the category is unpublished. Params: `{ categoryId, page?, limit? }`. Default limit: 20. **Note:** `categoryId` is now inside the params object.
+- `fetchTeamMemberBySlug(siteId, slug, options?)`: Returns a single published team member by slug. Throws a `CmsError` with status `404` if not found, unpublished or in an unpublished category.
 - `fetchTestimonials(siteId, params?, options?)`: Returns paginated testimonials. Params: `{ type?, page?, limit? }`. Default limit: 20.
 - `fetchEvents(siteId, params?, options?)`: Returns paginated events. Params: `{ page, limit, search }`.
 - `fetchEventBySlug(siteId, slug, options?)`: Returns a single published event by slug. Throws a `CmsError` with status `404` if not found or unpublished.
 - `fetchAlbums(siteId, params?, options?)`: Returns paginated albums. Params: `{ page, limit, search, ids }`. `ids` (array or comma-separated) returns only those albums — use it for an `album-group` section's `album_ids` instead of fetching every album. At most 20 ids (`MAX_ID_LIST`), more is a `400`; an empty list matches no albums, so omit `ids` to get all of them.
 - `fetchAlbumBySlug(siteId, slug, options?)`: Returns a single published album by slug, including its `extra.sections` (not its photos; use `fetchAlbumItems` with `{ album: slug }`). Throws a `CmsError` with status `404` if not found or unpublished.
 - `fetchAlbumById(siteId, id, options?)`: Same as `fetchAlbumBySlug`, by id (the `album_id` a gallery section stores). Photos come from `fetchAlbumItems` with `{ album_id: id }`.
-- `fetchAlbumItems(siteId, params, options?)`: Returns paginated items for an album. Params: `{ album?, album_id?, page?, limit? }`. `album_id` takes one id or several (array or comma-separated, at most 20); an empty list matches nothing. Default limit: 10, max 100.
+- `fetchAlbumItems(siteId, params, options?)`: Returns paginated published items for an album. Params: `{ album?, album_id?, page?, limit? }`. `album_id` takes one id or several (array or comma-separated, at most 20); an empty list matches nothing. Default limit: 10, max 100.
 
 ### Redirects
 
@@ -2959,12 +2959,12 @@ Every method throws a `CmsError` when the request fails, including a `404` when 
 ### FAQ & Help
 
 - `fetchBrandGroups(siteId, params?, options?)`: Returns paginated published brand groups. Params: `{ page?, limit? }`. Default limit: 20.
-- `fetchBrandGroupBySlug(siteId, slug, options?)`: Returns a single published brand group by slug, including its `extra.sections` and its `brands` (ordered). Throws a `CmsError` with status `404` if not found or unpublished.
+- `fetchBrandGroupBySlug(siteId, slug, options?)`: Returns a single published brand group by slug, including its `extra.sections` and its published `brands` (ordered). Throws a `CmsError` with status `404` if not found or unpublished.
 - `fetchBrandGroupById(siteId, id, options?)`: Same as `fetchBrandGroupBySlug`, by id (the `brand_group_id` a clients section stores).
-- `fetchBrands(siteId, params, options?)`: Returns paginated brands, optionally filtered by group. Params: `{ group?, group_id?, page?, limit? }`. Default limit: 20.
-- `fetchFaqGroups(siteId, params?, options?)`: Returns paginated FAQ groups with their nested FAQs. Params: `{ page?, limit? }`. Default limit: 20.
-- `fetchFaqGroupById(siteId, id, options?)`: Returns a single FAQ group by id (the `group_id` an FAQ page section stores), with its published FAQs (ordered). Throws a `CmsError` with status `404` if not found.
-- `fetchFaqs(siteId, params?, options?)`: Returns paginated flat list of FAQs. Params: `{ group_id?, page?, limit? }`. Default limit: 20.
+- `fetchBrands(siteId, params, options?)`: Returns paginated published brands, optionally filtered by group. Params: `{ group?, group_id?, page?, limit? }`. Default limit: 20.
+- `fetchFaqGroups(siteId, params?, options?)`: Returns paginated published FAQ groups with their published FAQs. Params: `{ page?, limit? }`. Default limit: 20.
+- `fetchFaqGroupById(siteId, id, options?)`: Returns a single published FAQ group by id (the `group_id` an FAQ page section stores), with its published FAQs (ordered). Throws a `CmsError` with status `404` if not found or unpublished.
+- `fetchFaqs(siteId, params?, options?)`: Returns paginated flat list of published FAQs, leaving out FAQs in an unpublished group. Params: `{ group_id?, page?, limit? }`. Default limit: 20.
 
 ### Forms & Submissions
 
